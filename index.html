@@ -57,6 +57,7 @@
 const CONFIG = {
   letterCornerRadius: 0.12, letterInnerCornerRadius: 0.05, // (ES, 2026-12-14, Eli: "round the edges on both of the letters") the letters' outer and inside corner radii, logo units (strokes are 0.4)
   logoMaxWidthOfScreen: 0.34, // (0.4 → 0.34 = 85%, 2026-12-15, Eli: "reduce the size of it to 85%") // (ES: the pair of letters is never wider than this share of the screen width, so there is room to scatter the pieces. 2026-12-14; was 0.5: at 0.5 most throws found nowhere to land and fell back)
+  discRadius: 2.05, discSizeOfLetters: 1.0, planLogoClearOfBound: 0.5, planStopAtLastResort: false, // (disc version, 2026-12-15) the disc's radius in letter units (letters 2 tall), and how tall it is on screen, in the old letters' heights
   logoRadiusOfScreen: 0.2125, // (0.25 → 0.2125 = 85%, 2026-12-15, Eli) // (E: bigger, 2026-12-10, Eli: "not to the edges, but a little bigger"; was 0.19) logo radius as a fraction of the smaller screen side (was 0.16; a bit bigger, 2026-12-05, Eli)
   // Phones (2026-12-05, Eli: optimize for mobile)
   phoneMaxSide: 700,          // a screen whose smaller side is under this (px) counts as a phone...
@@ -380,6 +381,9 @@ const CONFIG = {
   physSimplifyLogo: 0.04,     // ...or this much of the letters' size, if more (ES, 2026-12-14: the sketched cracks wiggle more; smoothed only 2 px their bodies were all slivers that never settled, and the throw couldn't be worked out)
   physArcStep: 0.35,          // the pieces' real shapes in the drop/carry physics: the curve round the circle in steps this big (radians); fewer = faster
   dropCarry: 0.3, dropMaxSpeed: 0.5, // ...and how much of the way it was moving it keeps, up to this fast (m/s) (2026-12-04, Eli)
+  throwCarry: 0.9, throwMaxSpeed: 3.0, /* (further: was 0.6 / 1.4, 2026-12-15, Eli: "Throw further") */ throwMinSpeed: 0.05, throwTumble: 0.6, // let go while moving: thrown. This much of the hand's speed, easing off toward this fast (m/s), a slight forward tumble (rad/s per m/s) (2026-12-15, Eli; was dropCarry/dropMaxSpeed: 0.3, a hard 0.5)
+  throwSlowSpeed: 0.4, throwUp: 0.9, throwUpMax: 1.6, throwSpin: 2, throwSpinFullSpeed: 2.5, throwSpinCurve: 2, /* (spin and tumble grow with the throw, as its speed share to this power, full by this speed, m/s: a gentle let-go barely turns. 2026-12-15, Eli) */ // ...bouncing with the explosion's ground friction and bounce (phys3dFriction, phys3dBounce) till slower than this (m/s); a hop up of this share of its speed (up to throwUpMax m/s) and a flat spin (rad/s per m/s) (2026-12-15, Eli: "sliding like they're on ice")
+  throwFlipFrom: 2.0, throwFlipUp: 2.2, throwFlipTurns: 0.9, // thrown at least this hard (m/s, after the soft cap): a hop this fast up and a forward flip, this many turns round by the time it's down (just short of once: lands on its leading edge, tumbles on, ends right side up) (2026-12-15, Eli)
   clickOutPx: 50,             // keep dragging past this → unclicks and follows the pointer again
   clickMoveMs: 90,            // how fast it slides into its spot
   // Weight: the piece lags behind the pointer and catches up gradually
@@ -439,6 +443,7 @@ const CONFIG = {
   // Shockwave at the explosion: a ring expands from the logo and pushes the dots outward as it passes
   impactMs: 900,              // a piece striking the ground sends ripples out, like water: they start as the shape where it touches the ground and spread over this long...
   impactMinSpeed: 0.6,        // ...for hits at least this hard (m/s)
+  liveRippleMinSpeed: 0.3,   // ...and for a piece dropped or thrown by hand, landing on the ground (it falls only a short way) (2026-12-15, Eli)
   clatterFaceDeg: 10,         // the clatter sound's contact: a hit within this many degrees of flat is a Face hit...
   clatterEdgeT: 0.15,         // ...else an Edge hit when two corners come down together (within this many block-thicknesses), else a Corner hit
   rollMinSpeed: 0.5,          // a piece tipping over an edge (edge on the ground, turning) plays an Edge clatter when its far side swings at least this fast (m/s)...
@@ -492,19 +497,33 @@ const ES_SHIFT = (P, dx) => P.map(([x, y]) => ({ x: +(x + dx).toFixed(5), y }));
 const E_X = -0.8, S_X = 0.8; // each letter's center
 const E_OUT = ES_SHIFT([[-0.6,-1],[0.6,-1],[0.6,-0.6],[-0.2,-0.6],[-0.2,-0.2],[0.6,-0.2],[0.6,0.2],[-0.2,0.2],[-0.2,0.6],[0.6,0.6],[0.6,1],[-0.6,1]], E_X);
 const S_OUT = ES_SHIFT([[-0.6,-1],[0.6,-1],[0.6,-0.6],[-0.2,-0.6],[-0.2,-0.2],[0.6,-0.2],[0.6,1],[-0.6,1],[-0.6,0.6],[0.2,0.6],[0.2,0.2],[-0.6,0.2]], S_X);
-const LOGO_POLYS = [E_OUT, S_OUT];
-const TRAP = E_OUT;
-const LOGO_NOTCHES = [ // the ground between the arms and between the letters (rectangles inside the pair's box)
-  ES_SHIFT([[-0.2,-0.6],[0.6,-0.6],[0.6,-0.2],[-0.2,-0.2]], E_X), ES_SHIFT([[-0.2,0.2],[0.6,0.2],[0.6,0.6],[-0.2,0.6]], E_X),
-  ES_SHIFT([[-0.2,-0.6],[0.6,-0.6],[0.6,-0.2],[-0.2,-0.2]], S_X), ES_SHIFT([[-0.6,0.2],[0.2,0.2],[0.2,0.6],[-0.6,0.6]], S_X),
-  [{ x: -0.2, y: -1 }, { x: 0.2, y: -1 }, { x: 0.2, y: 1 }, { x: -0.2, y: 1 }]];
-// (2026-12-14, Eli's sketch of where the cracks go, the shapes taken from it, not the widths): E: a crack just under the top arm, and one from low on the spine
-// up into the middle arm, along it and out its underside (the bottom piece keeps a strip of the middle arm, at least 0.15 thick, ending blunt, never a thin point).
-// S: a crack across the upper stroke with a peak in it, and one from under the middle bar up through it, down the lower stroke (leaving its outer side, 0.16 wide,
-// with the middle) and diagonally out through the bottom bar (the middle piece hooks round the right side to the bottom-right corner)
-// (2026-12-15, Eli: the cracks "still don't look as satisfying" as Antfood's): Antfood's cracks are straight runs with a gentle hand-drawn wobble all along
-// them; these were dead straight between the kinks. Now each run gets the same wobble as Antfood's cut() (the same waves, in the same units), pinned at
-// the kinks and the ends, so the pieces still meet and the cracks still land on the edges
+// DISC VERSION (2026-12-15; Eli: "maybe the ES is lame. Maybe it could be a circle, and the negative space makes the ES" → mockup A, "Build A"): a solid disc
+// with the two letters cut out of it. The disc is the pocket in the ground; the letters are ground left standing inside it (islands, like Antfood's circle).
+// Letters as before (1.2 wide, 2 tall, strokes 0.4, rounded corners), disc radius discRadius (the ring is ~0.35 thick at the letters' outer corners).
+// Six pieces, cut by seven cracks (a disc with two holes needs seven to come apart into six solid pieces): one from the E's top-left and the S's bottom-right corners
+// out to the rim, one from the E's bottom and the S's top near their outer ends, one from the rim down onto the E's top and one up onto the S's bottom near the middle, and a short one across the gap from the E's middle arm to the S.
+// The pieces are worked out on load: the rim and the letters' edges, split where the cracks meet them, walked round
+const LOGO_HOLES = [E_OUT, S_OUT], ES_CONVEX = []; // (ES_CONVEX: the letters' outer corners, before rounding)
+(() => { // rounded letters (2026-12-14, Eli: "round the edges on both of the letters"): outer corners letterCornerRadius, inside ones letterInnerCornerRadius
+  const ro = CONFIG.letterCornerRadius ?? 0.12, ri = CONFIG.letterInnerCornerRadius ?? 0.05, seg = 6, key = q => q.x.toFixed(4) + ',' + q.y.toFixed(4), kind = new Map();
+  LOGO_HOLES.forEach(P => { const A = P.reduce((t, a, i) => { const b = P[(i + 1) % P.length]; return t + a.x * b.y - b.x * a.y; }, 0);
+    P.forEach((v, i) => { const a = P[(i - 1 + P.length) % P.length], b = P[(i + 1) % P.length], c = (v.x - a.x) * (b.y - v.y) - (v.y - a.y) * (b.x - v.x); kind.set(key(v), c * A > 0 ? ro : ri); }); });
+  ES_CONVEX.push(...[...kind].filter(([k, r]) => r === ro).map(([k]) => k));
+  const fillet = P => P.flatMap((v, i) => {
+    const r = kind.get(key(v)); if (!r) return [v];
+    const a = P[(i - 1 + P.length) % P.length], b = P[(i + 1) % P.length], la = Math.hypot(a.x - v.x, a.y - v.y), lb = Math.hypot(b.x - v.x, b.y - v.y);
+    const u1 = { x: (a.x - v.x) / la, y: (a.y - v.y) / la }, u2 = { x: (b.x - v.x) / lb, y: (b.y - v.y) / lb }, th = Math.acos(Math.max(-1, Math.min(1, u1.x * u2.x + u1.y * u2.y)));
+    const t = Math.min(r / Math.tan(th / 2), la * (kind.has(key(a)) ? 0.45 : 0.9), lb * (kind.has(key(b)) ? 0.45 : 0.9)), rr = t * Math.tan(th / 2), bx = u1.x + u2.x, by = u1.y + u2.y, bl = Math.hypot(bx, by), dc = rr / Math.sin(th / 2);
+    const c = { x: v.x + bx / bl * dc, y: v.y + by / bl * dc }, p1 = { x: v.x + u1.x * t, y: v.y + u1.y * t }, p2 = { x: v.x + u2.x * t, y: v.y + u2.y * t };
+    const a1 = Math.atan2(p1.y - c.y, p1.x - c.x); let a2 = Math.atan2(p2.y - c.y, p2.x - c.x), d = a2 - a1; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
+    return [...Array(seg + 1).keys()].map(k => ({ x: +(c.x + rr * Math.cos(a1 + d * k / seg)).toFixed(5), y: +(c.y + rr * Math.sin(a1 + d * k / seg)).toFixed(5) }));
+  });
+  LOGO_HOLES.forEach(P => P.splice(0, P.length, ...fillet(P)));
+})();
+const DISC_R = CONFIG.discRadius ?? 2.05, DISC_N = 128;
+const DISC = [...Array(DISC_N).keys()].map(i => ({ x: +(DISC_R * Math.cos(i / DISC_N * 2 * Math.PI)).toFixed(5), y: +(DISC_R * Math.sin(i / DISC_N * 2 * Math.PI)).toFixed(5) }));
+const LOGO_POLYS = [DISC];
+const TRAP = DISC;
 const ES_WOBBLE = (pts, seed) => {
   const rand = (s => () => { s |= 0; s = s + 0x6D2B79F5 | 0; let t = Math.imul(s ^ s >>> 15, 1 | s); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; })(seed);
   const amt = (CONFIG.esCrackWobble ?? 1) / 386.5, out = [pts[0]]; // (Antfood's sketch px per logo unit)
@@ -516,41 +535,59 @@ const ES_WOBBLE = (pts, seed) => {
   }
   return out;
 };
-const CR_A = ES_WOBBLE([[-0.6,-0.61],[-0.46,-0.585],[-0.4,-0.5],[-0.2,-0.458]], 21), CR_B = ES_WOBBLE([[-0.6,0.497],[-0.48,0.42],[-0.42,0.25],[-0.17,0.05],[0.24,0.05],[0.33,0.11],[0.37,0.2]], 22), CR_C = ES_WOBBLE([[-0.6,-0.287],[-0.41,-0.37],[-0.36,-0.52],[-0.3,-0.535],[-0.2,-0.445]], 23), CR_D = ES_WOBBLE([[0.12,0.2],[0.22,0.1],[0.29,0.09],[0.42,0.27],[0.4,0.42],[0.44,0.58],[0.06,0.91],[-0.04,1]], 24), RV = a => [...a].reverse();
-const E_PIECES = [ // (2026-12-14, Eli: "make the cracks into more straight lines ... a series of jagged lines rather than curves": a few straight runs, sharp kinks)
-  ES_SHIFT([[-0.6,-1],[0.6,-1],[0.6,-0.6],[-0.2,-0.6], ...RV(CR_A)], E_X),                                    // E top: the top arm
-  ES_SHIFT([...CR_A, [-0.2,-0.2],[0.6,-0.2],[0.6,0.2], ...RV(CR_B)], E_X),                                    // E middle: the spine's middle, most of the middle arm
-  ES_SHIFT([...CR_B, [-0.2,0.2],[-0.2,0.6],[0.6,0.6],[0.6,1],[-0.6,1]], E_X),                                 // E bottom: bottom arm, foot of the spine, the strip under the middle arm
-  ES_SHIFT([[-0.6,-1],[0.6,-1],[0.6,-0.6],[-0.2,-0.6], ...RV(CR_C)], S_X),                                    // S top: the top bar
-  ES_SHIFT([...CR_C, [-0.2,-0.2],[0.6,-0.2],[0.6,1], ...RV(CR_D), [-0.6,0.2]], S_X),                          // S middle: the upper stroke's foot, middle bar, the lower stroke's outer side, the bottom-right corner
-  ES_SHIFT([...CR_D, [-0.6,1],[-0.6,0.6],[0.2,0.6],[0.2,0.2]], S_X)];                                         // S bottom: the bottom bar, the lower stroke's inner side
-const E_CUTS = [ES_SHIFT(CR_A, E_X), ES_SHIFT(CR_B, E_X), ES_SHIFT(CR_C, S_X), ES_SHIFT(CR_D, S_X)];
-// rounded corners (2026-12-14, Eli: "round the edges on both of the letters"): every corner of both letters, the outer ones by letterCornerRadius and the
-// inside ones by letterInnerCornerRadius (logo units; the strokes are 0.4). The pieces get the same arcs at the letter corners they hold; the ground between
-// the arms (for the physics) has its corners next to the inside curves cut off straight, so it never pokes into a letter
-(() => {
-  const ro = CONFIG.letterCornerRadius ?? 0.12, ri = CONFIG.letterInnerCornerRadius ?? 0.05, seg = 6, key = q => q.x.toFixed(4) + ',' + q.y.toFixed(4), kind = new Map();
-  LOGO_POLYS.forEach(P => { const A = P.reduce((t, a, i) => { const b = P[(i + 1) % P.length]; return t + a.x * b.y - b.x * a.y; }, 0);
-    P.forEach((v, i) => { const a = P[(i - 1 + P.length) % P.length], b = P[(i + 1) % P.length], c = (v.x - a.x) * (b.y - v.y) - (v.y - a.y) * (b.x - v.x); kind.set(key(v), c * A > 0 ? ro : ri); }); });
-  // (a crack's end next to a letter corner: that corner's arc may use more of the side, so the piece's arc matches the letter's)
-  const fillet = P => P.flatMap((v, i) => {
-    const r = kind.get(key(v)); if (!r) return [v];
-    const a = P[(i - 1 + P.length) % P.length], b = P[(i + 1) % P.length], la = Math.hypot(a.x - v.x, a.y - v.y), lb = Math.hypot(b.x - v.x, b.y - v.y);
-    const u1 = { x: (a.x - v.x) / la, y: (a.y - v.y) / la }, u2 = { x: (b.x - v.x) / lb, y: (b.y - v.y) / lb }, th = Math.acos(Math.max(-1, Math.min(1, u1.x * u2.x + u1.y * u2.y)));
-    const t = Math.min(r / Math.tan(th / 2), la * (kind.has(key(a)) ? 0.45 : 0.9), lb * (kind.has(key(b)) ? 0.45 : 0.9)), rr = t * Math.tan(th / 2), bx = u1.x + u2.x, by = u1.y + u2.y, bl = Math.hypot(bx, by), dc = rr / Math.sin(th / 2);
-    const c = { x: v.x + bx / bl * dc, y: v.y + by / bl * dc }, p1 = { x: v.x + u1.x * t, y: v.y + u1.y * t }, p2 = { x: v.x + u2.x * t, y: v.y + u2.y * t };
-    const a1 = Math.atan2(p1.y - c.y, p1.x - c.x); let a2 = Math.atan2(p2.y - c.y, p2.x - c.x), d = a2 - a1; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
-    return [...Array(seg + 1).keys()].map(k => ({ x: +(c.x + rr * Math.cos(a1 + d * k / seg)).toFixed(5), y: +(c.y + rr * Math.sin(a1 + d * k / seg)).toFixed(5) }));
+// the cracks (jagged runs, no kink turning more than ~55°; ends snapped onto the edge they meet; Antfood's wobble along each run)
+const ES_CRACK_PTS = [
+  [[-1.365,-0.965],[-1.5,-1.05],[-1.54,-1.16],[-1.64,-1.24]],   // the E's top-left corner out to the rim
+  [[-1.0,1],[-1.1,1.25],[-1.08,1.45],[-1.25,1.62]],             // the E's bottom, near its left end
+  [[1.0,-1],[1.1,-1.25],[1.08,-1.45],[1.25,-1.62]],             // the S's top, near its right end
+  [[1.365,0.965],[1.5,1.05],[1.54,1.16],[1.64,1.24]],           // the S's bottom-right corner
+  [[-0.38,-1],[-0.3,-1.3],[-0.42,-1.55],[-0.28,-2.03]],         // the rim down onto the E's top, near its right end
+  [[0.38,1],[0.3,1.3],[0.42,1.55],[0.28,2.03]],                 // the rim up onto the S's bottom, near its left end
+  [[-0.2,0.06],[-0.05,0.08],[0.06,-0.04],[0.2,-0.07]]];         // across the gap, the E's middle arm to the S
+const ES_ORDER = [[-1.0,-1.5],[-1.8,0],[-0.8,1.5],[0.8,-1.5],[1.8,0],[1.1,1.5]]; // a point in each piece, in piece order (E top-left, left, bottom; S top, right, bottom-right)
+const { E_PIECES, E_CUTS } = (() => {
+  const area = P => P.reduce((t, a, i) => { const b = P[(i + 1) % P.length]; return t + a.x * b.y - b.x * a.y; }, 0) / 2;
+  const loops = [DISC.slice(), ...LOGO_HOLES.map(P => (area(P) > 0 ? [...P].reverse() : P.slice()))]; // walked with the disc's material on the left: the rim one way, the letters the other
+  if (area(loops[0]) < 0) loops[0].reverse();
+  const snap = q => { let best = null; loops.forEach((P, l) => P.forEach((a, i) => { const b = P[(i + 1) % P.length], dx = b.x - a.x, dy = b.y - a.y, t = Math.max(0, Math.min(1, ((q.x - a.x) * dx + (q.y - a.y) * dy) / (dx * dx + dy * dy)));
+    const x = a.x + t * dx, y = a.y + t * dy, d = Math.hypot(q.x - x, q.y - y); if (!best || d < best.d) best = { d, l, i, t, p: { x: +x.toFixed(5), y: +y.toFixed(5) } }; })); return best; };
+  const ends = [], cuts = ES_CRACK_PTS.map((C, ci) => { const a = snap({ x: C[0][0], y: C[0][1] }), b = snap({ x: C[C.length - 1][0], y: C[C.length - 1][1] });
+    ends.push({ ...a, c: ci, e: 0 }, { ...b, c: ci, e: 1 });
+    return ES_WOBBLE([[a.p.x, a.p.y], ...C.slice(1, -1), [b.p.x, b.p.y]], 31 + ci).map(([x, y]) => ({ x, y })); });
+  const pos = q => q.i + q.t, onLoop = loops.map((P, l) => ends.filter(q => q.l === l).sort((u, v) => pos(u) - pos(v)));
+  const used = new Set(), faces = [];
+  for (const st of ends) { if (used.has(st.c + ':' + st.e)) continue; const pts = []; let cur = st;
+    for (let guard = 0; guard < 40 && !used.has(cur.c + ':' + cur.e); guard++) {
+      used.add(cur.c + ':' + cur.e); const cu = cuts[cur.c], run = cur.e === 0 ? cu : [...cu].reverse(); pts.push(...run); // along the crack, from this end to the other
+      const X = ends.find(q => q.c === cur.c && q.e === 1 - cur.e), list = onLoop[X.l], k = list.indexOf(X), Y = list[(k + 1) % list.length], P = loops[X.l], n = P.length; // then along the edge to the next crack
+      if (Y.i !== X.i || pos(Y) <= pos(X)) for (let j = (X.i + 1) % n; ; j = (j + 1) % n) { pts.push(P[j]); if (j === Y.i) break; }
+      cur = Y; }
+    const out = []; pts.forEach(q => { const l = out[out.length - 1]; if (!l || Math.hypot(l.x - q.x, l.y - q.y) > 1e-7) out.push({ x: q.x, y: q.y }); });
+    if (Math.hypot(out[0].x - out[out.length - 1].x, out[0].y - out[out.length - 1].y) < 1e-7) out.pop(); faces.push(out); }
+  const order = ES_ORDER.map(([x, y]) => faces.find(F => inPoly(F, x, y)));
+  if (faces.length !== 6 || order.some(F => !F)) console.error('ES disc: pieces did not come out as six', faces.length);
+  return { E_PIECES: order.map(F => area(F) < 0 ? F.reverse() : F), E_CUTS: cuts };
+})();
+// the ground the physics keeps raised inside the pocket's box: the box's corners outside the disc (fans from each corner) and the letters (their strokes as
+// boxes, the outer corners rounded as the letters are)
+const LOGO_NOTCHES = (() => {
+  const out = [], R0 = DISC_R, ro = CONFIG.letterCornerRadius ?? 0.12;
+  [[1, 1], [-1, 1], [-1, -1], [1, -1]].forEach(([sx, sy], qd) => { const corner = { x: sx * R0, y: sy * R0 };
+    for (let i = qd * DISC_N / 4; i < (qd + 1) * DISC_N / 4; i++) out.push([corner, DISC[i % DISC_N], DISC[(i + 1) % DISC_N]]); });
+  const box = (x0, y0, x1, y1) => [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }].flatMap(v => {
+    if (!ES_CONVEX.includes(v.x.toFixed(4) + ',' + v.y.toFixed(4))) return [v];
+    const cx = v.x + (v.x === x0 ? ro : -ro), cy = v.y + (v.y === y0 ? ro : -ro), a0 = Math.atan2(v.y - cy, v.x - cx);
+    return [-1, -0.5, 0, 0.5, 1].map(k => { const a = a0 + k * Math.PI / 4; return { x: cx + ro * Math.cos(a), y: cy + ro * Math.sin(a) }; }); // (the corner's quarter circle)
   });
-  const bevel = P => P.flatMap((v, i) => { const r = kind.get(key(v)); if (r !== ri) return [v]; const a = P[(i - 1 + P.length) % P.length], b = P[(i + 1) % P.length];
-    const go = (o, L = Math.hypot(o.x - v.x, o.y - v.y)) => ({ x: v.x + (o.x - v.x) / L * ri, y: v.y + (o.y - v.y) / L * ri }); return [go(a), go(b)]; });
-  [...LOGO_POLYS, ...E_PIECES].forEach(P => P.splice(0, P.length, ...fillet(P)));
-  LOGO_NOTCHES.forEach(P => P.splice(0, P.length, ...bevel(P)));
+  [[-1.4,-1,-1,1],[-1,-1,-0.2,-0.6],[-1,-0.2,-0.2,0.2],[-1,0.6,-0.2,1], // E: spine, arms
+   [0.2,-1,1.4,-0.6],[0.2,-0.6,0.6,-0.2],[0.2,-0.2,1.4,0.2],[1,0.2,1.4,0.6],[0.2,0.6,1.4,1]] // S: top, upper stroke, middle, lower stroke, bottom
+    .forEach(b => out.push(box(...b)));
+  return out;
 })();
 // the loading fill and the cracks start from the pair's center of mass (between the letters: a touch left of the middle, the E's mass leans to its spine)
 const ES_MASS = (() => { let A = 0, X = 0, Y = 0; LOGO_POLYS.forEach(P => P.forEach((a, i) => { const b = P[(i + 1) % P.length], c = a.x * b.y - b.x * a.y; A += c; X += (a.x + b.x) * c; Y += (a.y + b.y) * c; })); return { x: X / (3 * A), y: Y / (3 * A) }; })();
 const CIRCLE = { c: ES_MASS, r: 1e-4 }; // (no circle: a point where the cracks start and the loading fill grows from)
-const inLogo = (x, y) => LOGO_POLYS.some(P => inPoly(P, x, y));
+const inLogo = (x, y) => inPoly(DISC, x, y) && !LOGO_HOLES.some(P => inPoly(P, x, y)); // (in the disc, not in a letter)
 const overLogo = Q => LOGO_POLYS.some(P => sepVec(P, Q) || Q.some(v => inPoly(P, v.x, v.y)));
 const NO_CIRCLE = CIRCLE.r < 0.01;
 // Cut endpoints (where the drawn lines meet each other or the trapezoid edge)
@@ -746,7 +783,7 @@ function inPoly(poly, x, y) {
 function outlineContains(lx, ly) { return inLogo(lx, ly); } // in logo units
 function outlineDistance(lx, ly) { // logo units, >0 outside
   let d = Infinity;
-  for (const TRAP of LOGO_POLYS) for (let i = 0; i < TRAP.length; i++) { // (ES: both letters)
+  for (const TRAP of [...LOGO_POLYS, ...LOGO_HOLES]) for (let i = 0; i < TRAP.length; i++) { // (the disc's rim and the letters' edges)
     const a = TRAP[i], b = TRAP[(i + 1) % TRAP.length], dx = b.x - a.x, dy = b.y - a.y;
     const t = Math.min(Math.max(((lx - a.x) * dx + (ly - a.y) * dy) / (dx * dx + dy * dy), 0), 1);
     d = Math.min(d, Math.hypot(lx - a.x - t * dx, ly - a.y - t * dy));
@@ -1337,12 +1374,15 @@ function wrongLeadMs() { // how far ahead of the touch the "wrong" sound is star
 }
 window.pieceTouched = p => {
   if (!p.checkWrong) return; p.checkWrong = false;
-  const P = piecePts(p);
-  if (!p.clicked && overLogo(P) && slotOverlap(p) < CONFIG.fallInOverlap) {
-    if (canSlideIn(p)) p.wrongPending = true; // it may slide in by itself: wait and see (if it comes to rest outside its spot instead, the flash comes then)
-    else { p.wrongAt = performance.now(); playOneShot('wrong'); }
-  }
+  if (!wrongNow(p)) p.slideCheck = true; // fine where it touched down, but it may still slide on (thrown) onto the logo: watched till it rests (2026-12-15)
 };
+function wrongNow(p) { // over the logo, not in its own spot: the red flash and "not here" (or wait and see, if it may slide in by itself). true if so
+  const P = piecePts(p);
+  if (p.clicked || !(overLogo(P) && slotOverlap(p) < CONFIG.fallInOverlap)) return false;
+  if (canSlideIn(p)) p.wrongPending = true; // it may slide in by itself: wait and see (if it comes to rest outside its spot instead, the flash comes then)
+  else { p.wrongAt = performance.now(); playOneShot('wrong'); }
+  return true;
+}
 // close enough to its own spot, turned little enough and nothing in the way: it will slide in by itself, so no "not here"
 // (2026-12-07, Eli: "if a piece is placxed in a spot such that it can slide into its place on its own, dont playt he wrong place noise and flash the piece red")
 function canSlideIn(p) {
@@ -1481,12 +1521,14 @@ function resize() {
   for (const cv of [canvas, topCanvas]) { cv.style.width = W + 'px'; cv.style.height = H + 'px'; }
   R = Math.min(W, H) * (Math.min(W, H) < CONFIG.phoneMaxSide ? CONFIG.logoRadiusPhone : CONFIG.logoRadiusOfScreen);
   R = Math.min(R, Math.max(W, H) * 0.25); // (never so big there's no room left to scatter the pieces)
-  R = Math.min(R, W * (CONFIG.logoMaxWidthOfScreen ?? 0.6) / 2.8); // (ES: the pair is 2.8 wide: never wider than this share of the screen)
+  R *= (CONFIG.discSizeOfLetters ?? 1.2) / DISC_R; // (disc: as tall as this many of the old letters' heights: the sizes above were for 2 units tall)
+  R = Math.min(R, W * (CONFIG.logoMaxWidthOfScreen ?? 0.6) / (2 * DISC_R)); // (never wider than this share of the screen)
   C = { x: W / 2, y: H / 2 };
   // the complete logo as one shape (no fracture lines), used before the explosion and once it clicks together
   logoPath = new Path2D();
   LOGO_POLYS.forEach(TRAP => { TRAP.forEach((q, i) => i ? logoPath.lineTo(C.x + q.x * R, C.y + q.y * R) : logoPath.moveTo(C.x + q.x * R, C.y + q.y * R));
-  logoPath.closePath(); }); // (ES: both letters)
+  logoPath.closePath(); }); // (the disc)
+  LOGO_HOLES.forEach(P => { P.forEach((q, i) => i ? logoPath.lineTo(C.x + q.x * R, C.y + q.y * R) : logoPath.moveTo(C.x + q.x * R, C.y + q.y * R)); logoPath.closePath(); }); // (the letters: holes, filled evenodd)
   if (!NO_CIRCLE) logoPath.moveTo(C.x + (CIRCLE.c.x + CIRCLE.r) * R, C.y + CIRCLE.c.y * R);
   if (!NO_CIRCLE) logoPath.arc(C.x + CIRCLE.c.x * R, C.y + CIRCLE.c.y * R, CIRCLE.r * R, 0, Math.PI * 2);
   logoOutside = new Path2D(); logoOutside.rect(-W, -H, W * 3, H * 3); logoOutside.addPath(logoPath); // everything but the logo (for inner shadows and bevels)
@@ -1744,6 +1786,7 @@ function shockRings(now) { // the rings going out now: radius (px) and strength 
 }
 // impact rings: where a piece strikes the ground during the throw
 const impacts = [];
+window.rippleNow = () => performance.now() - phaseStart; // (a ripple starting now: for the live physics' hits)
 window.groundHit = (x, y, v, atEl, shape) => impacts.push({ x, y, v, start: phaseStart + atEl, ...rippleBase(shape, x, y) });
 function rippleBase(shape, x, y) { // the outline, evened out to N points round it, with which way is "out" at each
   const N = 72;
@@ -2125,15 +2168,14 @@ function ripField(k, oy) {
   // (2026-12-14, Eli: "in the center of the ES, don't have the ripple lines ... melding into each other ... make it more of like a connected thing around them with those
   // indents where there's like dead space"): the gap between the letters counts as filled, except a notch at its top and bottom (endRippleNotch deep), and any space that's
   // then closed in (the arms' gaps facing the middle) counts as inside: one outline round the pair, dipping in at the open spaces
-  const xs = LOGO_POLYS.flat().map(q => q.x), gl = Math.max(...LOGO_POLYS[0].map(q => q.x)), gr = Math.min(...LOGO_POLYS[1].map(q => q.x)), nd = CONFIG.endRippleNotch ?? 0.3;
-  const bridge = [{ x: gl - 0.01, y: -1 + nd }, { x: gr + 0.01, y: -1 + nd }, { x: gr + 0.01, y: 1 - nd }, { x: gl - 0.01, y: 1 - nd }];
-  const segs = []; [...LOGO_POLYS, bridge].forEach(P => P.forEach((a, i) => { const b = P[(i + 1) % P.length]; segs.push([a.x * R, a.y * R, b.x * R, b.y * R]); }));
+  const bridge = []; // (disc: one round outline, nothing to bridge; the letters inside it are closed in)
+  const segs = []; LOGO_POLYS.forEach(P => P.forEach((a, i) => { const b = P[(i + 1) % P.length]; segs.push([a.x * R, a.y * R, b.x * R, b.y * R]); }));
   const m = { x: CIRCLE.c.x * R, y: CIRCLE.c.y * R }; let rho = 0, n = 0; LOGO_POLYS.flat().forEach(q => { rho += Math.hypot(q.x * R - m.x, q.y * R - m.y); n++; }); rho /= n; // (the letters' average reach from the middle)
   let max = 0;
   for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
     const sx = (i - 1) * cs, sy = (j - 1) * cs, gx = (sx - C.x) / k, gy = (sy - C.y - oy * k) / k; // screen → ground px from the logo's center
     let best = Infinity; for (const [ax, ay, bx, by] of segs) { const dx = bx - ax, dy = by - ay, u = Math.max(0, Math.min(1, ((gx - ax) * dx + (gy - ay) * dy) / (dx * dx + dy * dy || 1))); best = Math.min(best, Math.hypot(gx - ax - u * dx, gy - ay - u * dy)); }
-    const id = j * nx + i, inside = inLogo(gx / R, gy / R) || inPoly(bridge, gx / R, gy / R); d[id] = (inside ? -best : best) * k; rad[id] = (Math.hypot(gx - m.x, gy - m.y) - rho) * k; ang[id] = Math.atan2(gy - m.y, gx - m.x);
+    const id = j * nx + i, inside = inPoly(DISC, gx / R, gy / R); d[id] = (inside ? -best : best) * k; rad[id] = (Math.hypot(gx - m.x, gy - m.y) - rho) * k; ang[id] = Math.atan2(gy - m.y, gx - m.x);
     if (sx >= 0 && sx <= W && sy >= 0 && sy <= H) max = Math.max(max, d[id], rad[id]);
   }
   { const seen = new Uint8Array(nx * ny), st = []; // what's outside can be reached from the screen's edge without crossing the pair: the rest is closed in, so inside
@@ -2298,7 +2340,7 @@ function draw(now) {
       ctx.restore();
     }
     ctx.save(); ctx.globalAlpha = CONFIG.logoOutlineOpacity;
-    ctx.beginPath(); LOGO_POLYS.forEach(TRAP => { TRAP.forEach((q, i) => i ? ctx.lineTo(C.x + q.x * R, C.y + q.y * R) : ctx.moveTo(C.x + q.x * R, C.y + q.y * R));
+    ctx.beginPath(); [...LOGO_POLYS, ...LOGO_HOLES].forEach(TRAP => { TRAP.forEach((q, i) => i ? ctx.lineTo(C.x + q.x * R, C.y + q.y * R) : ctx.moveTo(C.x + q.x * R, C.y + q.y * R));
     ctx.closePath(); }); ctx.strokeStyle = look.line; ctx.lineWidth = 1.5; ctx.lineJoin = 'round'; ctx.stroke();
     if (!NO_CIRCLE) { ctx.beginPath(); ctx.arc(C.x + CIRCLE.c.x * R, C.y + CIRCLE.c.y * R, CIRCLE.r * R, 0, Math.PI * 2); ctx.stroke(); } ctx.restore();
   }
@@ -2351,6 +2393,7 @@ function draw(now) {
           setTimeout(() => { playOneShot('dropIn'); shakeScreen(CONFIG.shakeClickInPx, CONFIG.shakeClickInMs); }, CONFIG.fallInPullMs);
           return;
         }
+        if (p.slideCheck && dp.done) { p.slideCheck = false; wrongNow(p); } // (thrown: came to rest on the logo after touching down clear of it; judged at rest, as it may still slide on into its own spot. 2026-12-15, Eli)
         if (p.wrongPending && dp.done) { p.wrongPending = false; p.wrongAt = performance.now(); playOneShot('wrong'); } // came to rest without sliding in: "not here" after all
         trackVelocity(p, dt); return;
       }
@@ -2571,7 +2614,7 @@ canvas.addEventListener('pointerdown', e => {
   if (!p) return;
   const L = toLogo(pt.x, pt.y);
   drag = { piece: p, off: { x: p.pos.x - L.x, y: p.pos.y - L.y }, id: e.pointerId, lift: 0, liftMax: touchInput ? CONFIG.touchLiftPx : 0, t0: p.clicked ? null : performance.now(), pt }; // (by touch: from the moment it's pressed, the piece floats up above the finger over touchLiftMs, even if the finger stays still. 2026-12-07, Eli: "it should start moving right when you immediately click it". One sitting in its spot waits for the finger to move, so a tap doesn't lift it out)
-  p.slideOff = null; p.wrongAt = 0; p.checkWrong = false; p.wrongPending = false; p.wrongTok = null; if (use3D()) Scene3D.pickedUp?.(p); // anything leaning on the others falls again
+  p.slideOff = null; p.wrongAt = 0; p.checkWrong = false; p.wrongPending = false; p.wrongTok = null; p.slideCheck = false; if (use3D()) Scene3D.pickedUp?.(p); // anything leaning on the others falls again
   playOneShot('pickUp');
   swivelStart(p);
   layerStart(p);
