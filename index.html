@@ -788,6 +788,8 @@ function inPoly(poly, x, y) {
   return inside;
 }
 function outlineContains(lx, ly) { return inLogo(lx, ly); } // in logo units
+let cursorNow = ''; function setCursor(c) { if (c !== cursorNow) { cursorNow = c; canvas.style.cursor = c; } } // (only when it changes: setting the big hand's image again on every move can make it flicker)
+function overDisc(lx, ly) { return inPoly(DISC, lx, ly); } // the whole disc, the letters too: where the hand shows and a click cracks it (2026-12-15, Eli: "make sure the pointer hand thing isnt glitching when i put it over the logo": it went back to the arrow over each letter)
 function outlineDistance(lx, ly) { // logo units, >0 outside
   let d = Infinity;
   for (const TRAP of [...LOGO_POLYS, ...LOGO_HOLES]) for (let i = 0; i < TRAP.length; i++) { // (the disc's rim and the letters' edges)
@@ -2016,7 +2018,7 @@ function riseGrab(e) { // pressed during the rise: that piece (as drawn, up in 3
   if (!p || !rise || rise.slammed) return;
   rise.grab = { piece: p, id: e.pointerId, from: { x: e.clientX, y: e.clientY }, pt: { x: e.clientX, y: e.clientY } };
   try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
-  canvas.style.cursor = 'grabbing';
+  setCursor('grabbing');
 }
 function riseNudge(dt) { // each frame of the rise: the pressed piece down and off to the side (stopping as it bumps a neighbor), the bumped ones shoved aside
   const g = rise.grab, gp = g?.piece, ease = ms => 1 - Math.exp(-dt / ms);
@@ -2075,7 +2077,7 @@ function risePullOut(now) { // the ending, undone: the pulled piece is flung out
   if (use3D()) Scene3D.fallOut?.({ p, ux: dx / L, uy: dy / L }); // (all of them as real physics from where they hang)
   const fx = AUDIO.desc.fallOut ? 'fallOut' : 'drop'; try { playOneShot(fx); } catch (e) {} // all of them falling out, as one sound (if it's not there: the drop pop, and their own clatters)
   window.fallOutSound = fx === 'fallOut' && !CONFIG.pullOutClatters;
-  canvas.style.cursor = 'default';
+  setCursor('default');
 }
 function slamDown(now) { // on the final chord: down into place, whole
   if (!rise || rise.slammed) return; rise.slammed = true; rise.grab = null; rise.glow = 1; rise.slammedAt = now;
@@ -2597,12 +2599,12 @@ canvas.addEventListener('pointerdown', e => {
   touchInput = e.pointerType === 'touch';
   if (phase === 'intro') {
     const L = toLogo(e.clientX, e.clientY);
-    if (outlineContains(L.x, L.y)) { phase = 'cracking'; crackStart = performance.now(); crackSoundOn = false; shakeScreen(CONFIG.shakeCrackPx, CONFIG.shakeCrackMs); crackSoundTry(); const iv = setInterval(() => { crackSoundTry(); if (crackSoundOn || phase !== 'cracking') clearInterval(iv); }, 4); setTimeout(() => clearInterval(iv), 2000); } // first click: the cracks open right away, and it vibrates (the sound joins as soon as it can: see draw)
+    if (overDisc(L.x, L.y)) { phase = 'cracking'; crackStart = performance.now(); crackSoundOn = false; shakeScreen(CONFIG.shakeCrackPx, CONFIG.shakeCrackMs); crackSoundTry(); const iv = setInterval(() => { crackSoundTry(); if (crackSoundOn || phase !== 'cracking') clearInterval(iv); }, 4); setTimeout(() => clearInterval(iv), 2000); } // first click: the cracks open right away, and it vibrates (the sound joins as soon as it can: see draw)
     return;
   }
   if (phase === 'cracking') { // second click, once the cracks are open: it explodes
     const L = toLogo(e.clientX, e.clientY);
-    if (crackK() >= 1 && outlineContains(L.x, L.y)) { startLock(e); explodeNow(); }
+    if (crackK() >= 1 && overDisc(L.x, L.y)) { startLock(e); explodeNow(); }
     return;
   }
   if (phase === 'rising') { riseGrab(e); return; } // (the ending: press one down, nudge it about)
@@ -2628,7 +2630,7 @@ canvas.addEventListener('pointerdown', e => {
   layerStart(p);
   pieces.splice(pieces.indexOf(p), 1); pieces.push(p); // bring to front
   try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
-  canvas.style.cursor = 'grabbing';
+  setCursor('grabbing');
 });
 
 canvas.addEventListener('pointerleave', () => { mouse = null; });
@@ -2647,13 +2649,13 @@ canvas.addEventListener('pointermove', e => {
   }
   const pt = pointer(e);
   if (rise?.grab && e.pointerId === rise.grab.id) { rise.grab.pt = { x: e.clientX, y: e.clientY }; return; }
-  if (phase === 'rising') { canvas.style.cursor = window.Scene3D?.pickAt?.(e.clientX, e.clientY) || pieceAt(e.clientX, e.clientY) ? 'grab' : 'default'; return; }
+  if (phase === 'rising') { setCursor(window.Scene3D?.pickAt?.(e.clientX, e.clientY) || pieceAt(e.clientX, e.clientY) ? 'grab' : 'default'); return; }
   if (drag && e.pointerId === drag.id) {
     drag.pt = { x: pt.x, y: pt.y }; if (drag.t0 === null) drag.t0 = performance.now(); dragGoal();
   } else if (phase === 'play') {
-    canvas.style.cursor = pieceAt(pt.x, pt.y) ? 'grab' : 'default';
+    setCursor(pieceAt(pt.x, pt.y) ? 'grab' : 'default');
   } else {
-    canvas.style.cursor = (phase === 'intro' || phase === 'cracking') && outlineContains(...Object.values(toLogo(e.clientX, e.clientY))) ? BIG_HAND : (phase === 'done' && performance.now() >= endLockUntil) ? 'pointer' : 'default';
+    setCursor((phase === 'intro' || phase === 'cracking') && overDisc(...Object.values(toLogo(e.clientX, e.clientY))) ? BIG_HAND : (phase === 'done' && performance.now() >= endLockUntil) ? 'pointer' : 'default');
   }
 });
 
@@ -2683,7 +2685,7 @@ document.addEventListener('pointerlockchange', () => { // Esc: let go of any pie
   if (!locked()) { if (drag) endDrag({ pointerId: drag.id }); vc = null; }
 });
 function endDrag(e) {
-  if (rise?.grab && e.pointerId === rise.grab.id) { rise.grab = null; canvas.style.cursor = phase === 'rising' ? 'grab' : 'default'; return; } // the pressed one pops back up, and slides home
+  if (rise?.grab && e.pointerId === rise.grab.id) { rise.grab = null; setCursor(phase === 'rising' ? 'grab' : 'default'); return; } // the pressed one pops back up, and slides home
   if (!drag || e.pointerId !== drag.id) return;
   const p = drag.piece; drag = null;
   if (!p.clicked) { // let go outside its spot: pop, and its layer stops
@@ -2698,13 +2700,13 @@ function endDrag(e) {
           setTimeout(() => { if (ok()) playOneShot('wrong'); }, Math.max(0, land.ms - wrongLeadMs()));
           setTimeout(() => { if (ok()) p.wrongAt = performance.now(); }, land.ms); } } }
     // (3D: it falls for real, onto the ground, the others, or into the logo's pocket)
-    if (use3D() && Scene3D.released?.(p)) { canvas.style.cursor = 'grab'; checkPlaced(p); return; }
+    if (use3D() && Scene3D.released?.(p)) { setCursor('grab'); checkPlaced(p); return; }
     const onOther = pieces.some(q => q !== p && onGround(q) && Math.hypot(q.pos.x - p.pos.x, q.pos.y - p.pos.y) < q.bound + p.bound && sepVec(piecePts(q), piecePts(p)));
     const overLogoNow = overLogo(piecePts(p)); // over the logo's pocket: it may fall in
     if (onOther || overLogoNow) { if (!(use3D() && Scene3D.drop(p))) slideOff(p); } // on top of another or over the pocket: it falls for real (tips off, into the gap, leans, or rests on top)
   }
   else { p.pos = { ...p.slot }; p.angle = 0; p.goal = { ...p.slot }; p.vel = null; if (use3D()) Scene3D.released?.(p); playOneShot('dropIn'); shakeScreen(CONFIG.shakeClickInPx, CONFIG.shakeClickInMs); } // hovering over its spot: drops straight into it (at once: 2026-12-06, Eli: "instantly fall into the place when release mouse instead of gingerly fall in")
-  canvas.style.cursor = 'grab';
+  setCursor('grab');
   checkPlaced(p);
 }
 let pendingEnd = null; // the last piece in, but not dropped in by hand (slid, pulled or coasted in): the ending waits till it's down in its slot
