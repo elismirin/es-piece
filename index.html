@@ -354,9 +354,9 @@ const CONFIG = {
   shadowSoftPx: 2, shadowSoftPerPx: 0.35, // blur: this much on the ground, plus this much per px of height
   snapMs: 150,                // all pieces in: the cracks stitch together quickly (was 1200, then 300, then 40)
   // Click into place: while dragging, a piece clicks into its exact spot and stays there
-  clickInPx: 20,              // drag within this of its spot → clicks in
+  clickInPx: 40,              // (20 → 40, 2026-12-15, Eli: "make it possible for it to slide a little more easily": in logo units the disc is 4.1 wide to Antfood's 2, so 20 was 8 px here, Antfood's 19; sliding in reaches 3 times this) // drag within this of its spot → clicks in
   blockDepthPx: 3,            // another piece overlapping a piece's slot by more than this (px) is in the way: it can't click in (2026-12-04, Eli)
-  fallInOverlap: 0.75,         // ...or (resting at ground level) with at least this share of it over its slot...
+  fallInOverlap: 0.3,          // (0.75 → 0.3, 2026-12-15, ES only: the ES pieces are thin arms, so let go 35 px off one was half sunk into the pocket but only a third of it over its slot, and never slid in) // ...or (resting at ground level) with at least this share of it over its slot...
   fallInReach: 3, fallInMaxDeg: 25, fallInPullMs: 600, // (it's pulled in over this long, speeding up, then the thunk) // knocked or tumbled into the logo near its spot: clicks in within this many times the click-in distance, turned this little at most
   slideOffMs: 180,            // (flat pieces only) let go on top of another piece with its middle off that piece: it slides off the edge over this long, then drops
   stackFriction: 0.5,         // let go on top of another piece (3D): its fall is real physics. How grippy blocks are on each other and the ground...
@@ -384,7 +384,7 @@ const CONFIG = {
   throwCarry: 0.9, throwMaxSpeed: 3.0, /* (further: was 0.6 / 1.4, 2026-12-15, Eli: "Throw further") */ throwMinSpeed: 0.05, throwTumble: 0.6, // let go while moving: thrown. This much of the hand's speed, easing off toward this fast (m/s), a slight forward tumble (rad/s per m/s) (2026-12-15, Eli; was dropCarry/dropMaxSpeed: 0.3, a hard 0.5)
   throwSlowSpeed: 0.4, throwUp: 0.9, throwUpMax: 1.6, throwSpin: 2, throwSpinFullSpeed: 2.5, throwSpinCurve: 2, /* (spin and tumble grow with the throw, as its speed share to this power, full by this speed, m/s: a gentle let-go barely turns. 2026-12-15, Eli) */ // ...bouncing with the explosion's ground friction and bounce (phys3dFriction, phys3dBounce) till slower than this (m/s); a hop up of this share of its speed (up to throwUpMax m/s) and a flat spin (rad/s per m/s) (2026-12-15, Eli: "sliding like they're on ice")
   throwFlipFrom: 2.0, throwFlipUp: 2.2, throwFlipTurns: 0.9, // thrown at least this hard (m/s, after the soft cap): a hop this fast up and a forward flip, this many turns round by the time it's down (just short of once: lands on its leading edge, tumbles on, ends right side up) (2026-12-15, Eli)
-  clickOutPx: 50,             // keep dragging past this → unclicks and follows the pointer again
+  clickOutPx: 100,            // (doubled with clickInPx, 2026-12-15) // keep dragging past this → unclicks and follows the pointer again
   clickMoveMs: 90,            // how fast it slides into its spot
   // Weight: the piece lags behind the pointer and catches up gradually
   dragLagMs: 0,               // off while testing slow cursor (was 400). bigger = heavier (roughly how long it takes to catch up). 0 = follows the pointer exactly
@@ -2557,7 +2557,7 @@ function draw(now) {
   if (soundCheck) { // add ?sound to the address to see what the sound is doing (for checking on someone's phone)
     let st = '?'; try { st = AUDIO.FMOD?.mContext?.state || 'not made yet'; } catch (e) {}
     debugEl.textContent = `sound: ${AUDIO.status}\naudio: ${st}\nsession: ${navigator.audioSession ? navigator.audioSession.type : 'not supported here'}\n${navigator.userAgent}`;
-  } else if (CONFIG.showDebug) {
+  } else if (CONFIG.showDebug && !/[?&]record\b/.test(location.search)) { // (not while recording a video: 2026-12-15, Eli)
     debugEl.textContent = phase === 'play' || phase === 'done'
       ? pieces.map(p => `piece ${p.id + 1}: dist ${(distToSlot(p) * R).toFixed(0)}px  angle ${(p.angle * 180 / Math.PI).toFixed(0)}°  opacity ${(ruleOpacity(p) * 100).toFixed(0)}%  ${p.clicked ? 'CLICKED IN' : ''}`).join('\n')
         + `\nsound: ${AUDIO.status}  (buffer ${AUDIO.bufferSize})`
