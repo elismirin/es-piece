@@ -509,11 +509,16 @@ const LOGO_HOLES = [E_OUT, S_OUT], ES_CONVEX = []; // (ES_CONVEX: the letters' o
   LOGO_HOLES.forEach(P => { const A = P.reduce((t, a, i) => { const b = P[(i + 1) % P.length]; return t + a.x * b.y - b.x * a.y; }, 0);
     P.forEach((v, i) => { const a = P[(i - 1 + P.length) % P.length], b = P[(i + 1) % P.length], c = (v.x - a.x) * (b.y - v.y) - (v.y - a.y) * (b.x - v.x); kind.set(key(v), c * A > 0 ? ro : ri); }); });
   ES_CONVEX.push(...[...kind].filter(([k, r]) => r === ro).map(([k]) => k));
+  // the S's four bends rounder, so it reads less like a 5 (2026-12-16, Eli: "can you make the overall S look less like a five" → mockup A, "A: rounded bends"):
+  // its top-left, the two ends of the middle bar and its bottom-right get sBendRadius (the stroke width: a quarter round); its two ends stay square like the E
+  // (2026-12-16, Eli: "can you amke it more rounded": 0.4 → 0.6, mockup B; past the stroke width the inside of each bend rounds too, so the stroke stays even)
+  const sb = CONFIG.sBendRadius ?? 0.6, sbi = Math.max(ri, sb - 0.4), at = ([x, y]) => key({ x: +(x + S_X).toFixed(5), y });
+  [[-0.6, -1], [-0.6, 0.2], [0.6, -0.2], [0.6, 1]].forEach(v => kind.set(at(v), sb)); [[-0.2, -0.6], [-0.2, -0.2], [0.2, 0.2], [0.2, 0.6]].forEach(v => kind.set(at(v), sbi));
   const fillet = P => P.flatMap((v, i) => {
     const r = kind.get(key(v)); if (!r) return [v];
     const a = P[(i - 1 + P.length) % P.length], b = P[(i + 1) % P.length], la = Math.hypot(a.x - v.x, a.y - v.y), lb = Math.hypot(b.x - v.x, b.y - v.y);
     const u1 = { x: (a.x - v.x) / la, y: (a.y - v.y) / la }, u2 = { x: (b.x - v.x) / lb, y: (b.y - v.y) / lb }, th = Math.acos(Math.max(-1, Math.min(1, u1.x * u2.x + u1.y * u2.y)));
-    const t = Math.min(r / Math.tan(th / 2), la * (kind.has(key(a)) ? 0.45 : 0.9), lb * (kind.has(key(b)) ? 0.45 : 0.9)), rr = t * Math.tan(th / 2), bx = u1.x + u2.x, by = u1.y + u2.y, bl = Math.hypot(bx, by), dc = rr / Math.sin(th / 2);
+    const t = Math.min(r / Math.tan(th / 2), la - (kind.get(key(a)) || 0) * 0.9, lb - (kind.get(key(b)) || 0) * 0.9, la * 0.9, lb * 0.9), rr = t * Math.tan(th / 2), bx = u1.x + u2.x, by = u1.y + u2.y, bl = Math.hypot(bx, by), dc = rr / Math.sin(th / 2);
     const c = { x: v.x + bx / bl * dc, y: v.y + by / bl * dc }, p1 = { x: v.x + u1.x * t, y: v.y + u1.y * t }, p2 = { x: v.x + u2.x * t, y: v.y + u2.y * t };
     const a1 = Math.atan2(p1.y - c.y, p1.x - c.x); let a2 = Math.atan2(p2.y - c.y, p2.x - c.x), d = a2 - a1; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
     return [...Array(seg + 1).keys()].map(k => ({ x: +(c.x + rr * Math.cos(a1 + d * k / seg)).toFixed(5), y: +(c.y + rr * Math.sin(a1 + d * k / seg)).toFixed(5) }));
@@ -920,6 +925,28 @@ function prewarmOutput(F) {
     aw.addModule = (u, o) => (u === url ? ready.catch(() => orig(u, o)) : orig(u, o)).then(r => { setTimeout(plugIn, 0); return r; });
   } catch (e) { console.warn('FMOD: early audio setup', e); }
 }
+// More sound kept ready ahead while recording (2026-12-16, Eli: "theres still al ot of glitchiness while i record" / "Sound stutters or drops"). FMOD in the browser
+// keeps just one block (2048 samples, ~46 ms) ready ahead of the one playing, and mixes the next on the page's main thread when asked. If the page is busy for
+// longer than that (a heavy frame; screen recording makes them more common), the speakers get the previous block again: a stutter. The recordings aren't
+// affected (they're mixed afterwards from the list of what happened), only what you hear while playing. This swaps FMOD's little audio-thread player for one
+// that keeps a queue: with 3 blocks out (the ?record page) the page can stall ~90 ms without a skip, at the cost of ~46 ms more delay. The normal page keeps 2
+// (FMOD's own way, untouched); ?ahead=2..6 tries another depth. Only FMOD's no-shared-memory path is swapped (the one these pages use).
+function withDeeperOutput(blocks, init) {
+  if (blocks <= 2) return init();
+  const Orig = window.Blob, code = `class AudioProcessor extends AudioWorkletProcessor {
+  constructor(o) { super(); this.q = []; this.cur = null; this.i = 0; this.n = 0; this.ch = (o.outputChannelCount && o.outputChannelCount[0]) || 2; this.primed = false;
+    this.port.onmessage = (e) => { const d = e.data; if (!d) return; this.q.push(new Float32Array(d));
+      if (!this.primed) { this.primed = true; for (let k = 1; k < ${blocks}; k++) this.port.postMessage(0); } }; } // (each message asks FMOD for one more block)
+  process(inputs, outputs) { const out = outputs[0]; if (out.length === 0) return true; const L = out[0].length;
+    if (!this.cur) { if (!this.q.length) return true; this.cur = this.q.shift(); this.n = this.cur.length / this.ch; this.i = 0; this.port.postMessage(this.n); } // (none ready: a moment of silence, never an old block again)
+    for (let c = 0; c < out.length; c++) { const o = Math.min(c, this.ch - 1) * this.n + this.i; out[c].set(this.cur.subarray(o, o + L)); }
+    this.i += L; if (this.i >= this.n) this.cur = null; return true; } }
+registerProcessor('audio-processor', AudioProcessor);`;
+  window.Blob = function (parts, opts) { if (Array.isArray(parts) && parts.includes("registerProcessor('audio-processor', AudioProcessor);") && parts.includes('this.payload = [null, null];')) parts = [code];
+    return new Orig(parts, opts); };
+  window.Blob.prototype = Orig.prototype;
+  try { return init(); } finally { window.Blob = Orig; }
+}
 async function initAudio() {
   try {
     const createFMOD = (await import('./fmod/fmodstudio.js')).default;
@@ -931,7 +958,9 @@ async function initAudio() {
     core.setSoftwareFormat(48000, FMOD.SPEAKERMODE_STEREO, 0);
     try { core.setStreamBufferSize(256 * 1024, FMOD.TIMEUNIT_RAWBYTES); } catch (e) {} // more for any streaming sound to play from (a starved stream repeats a sliver: buzzing)
     if (/[?&]record\b/.test(location.search)) try { await import('./recorder.js?v=' + Date.now()); window.Rec.beforeInit(sys, core, FMOD, { bufferSize: AUDIO.bufferSize }); } catch (e) { console.warn('recorder not here (only on the local copy)', e); window.Rec = undefined; } // (?record: the multitrack recorder for videos, see recorder.js. The normal page never loads it)
-    sys.initialize(1024, FMOD.STUDIO_INIT_NORMAL, FMOD.INIT_NORMAL, null);
+    { const q = +new URLSearchParams(location.search).get('ahead'), rec = /[?&]record\b/.test(location.search); // (?ahead=: try a depth)
+      AUDIO.outBlocks = q >= 2 && q <= 6 ? q : rec ? 3 : 2; }
+    withDeeperOutput(AUDIO.outBlocks, () => sys.initialize(1024, FMOD.STUDIO_INIT_NORMAL, FMOD.INIT_NORMAL, null));
     prewarmOutput(FMOD);
     document.addEventListener('visibilitychange', () => { if (document.hidden) core.mixerSuspend(); else { core.mixerResume(); unlockAudio(); } });
     for (const b of AUDIO.banks) { // no-cache: the browser keeps a copy but checks it's still the latest build each time (only downloads it again if it changed; was no-store, a fresh 5.7 MB every visit. 2026-12-07)
@@ -1134,7 +1163,7 @@ let chordAtClock = null, chordPre = false;
 function outLatencyMs() { // from a block being mixed to it coming out of the speakers: FMOD's two output buffers, then the browser's and the device's own delay
   if (CONFIG.slamAudioLatencyMs != null) return CONFIG.slamAudioLatencyMs;
   let dev = 0; try { const c = AUDIO.FMOD?.mContext; dev = ((c?.outputLatency || 0) + (c?.baseLatency || 0)) * 1000; } catch (e) {}
-  return 2 * (AUDIO.bufferSize || 2048) / 48 + dev;
+  return (AUDIO.outBlocks || 2) * (AUDIO.bufferSize || 2048) / 48 + dev;
 }
 function heardInMs(atClock) { const c = dspClock(); return Math.max(0, (atClock != null && c !== null ? (atClock - c) / 48 : 0) + outLatencyMs()); } // how long until that output sample is heard
 function atClockOn(inst, start, end) { // start / end: output sample clock (0: no delay / no cut). false if it can't
@@ -1206,7 +1235,7 @@ function layer5Update(now) {
   const id = AUDIO.layer5Id; layerInst[id] = inst; layerVol[id] = 0; layerWant[id] = 1; layerFadeIn[id] = AUDIO.layer5FadeInMs; // the pulse and ghosts follow it
   const passes = rise?.build ? 1 : len && startPos > len * AUDIO.finalRepeatPast ? 2 : 1; // more than 75% through: once more, whole ('build': it's timed to end this pass)
   if (rise?.build) layerFadeIn[id] = CONFIG.riseFinalFadeMs;
-  finalRun = len ? { inst, len, startPos, lastPos: startPos, ending: false, done: false, pass: 1, passes, t0: now, synced: !(startPos > 0), align: { at: now + 350, tries: 0, seeks: 0, lag: 2 * (AUDIO.bufferSize || 2048) } } : null;
+  finalRun = len ? { inst, len, startPos, lastPos: startPos, ending: false, done: false, pass: 1, passes, t0: now, synced: !(startPos > 0), align: { at: now + 350, tries: 0, seeks: 0, lag: (AUDIO.outBlocks || 2) * (AUDIO.bufferSize || 2048) } } : null;
   if (finalRun) layerWant[id] = 0; // (silent until it's lined up with the loops: alignFinal)
   layer5Start = now;
   finalGrowMs = len ? Math.max(len - startPos + (passes - 1) * len, 1000) : 30000; // the logo grows over all of it (if its length can't be read: half a minute)
@@ -1380,7 +1409,7 @@ const use3D = () => !!window.Scene3D?.ok;
 function wrongLeadMs() { // how far ahead of the touch the "wrong" sound is started: the output's delay before it's heard (FMOD's two buffers + the browser's and the device's own)
   if (CONFIG.wrongLeadMs != null) return CONFIG.wrongLeadMs;
   let dev = 0; try { const c = AUDIO.FMOD?.mContext; dev = ((c?.outputLatency || 0) + (c?.baseLatency || 0)) * 1000; } catch (e) {}
-  return 2 * (AUDIO.bufferSize || 2048) / 48 + dev;
+  return (AUDIO.outBlocks || 2) * (AUDIO.bufferSize || 2048) / 48 + dev;
 }
 window.pieceTouched = p => {
   if (!p.checkWrong) return; p.checkWrong = false;
@@ -2563,7 +2592,7 @@ function draw(now) {
   } else if (CONFIG.showDebug && !/[?&]record\b/.test(location.search)) { // (not while recording a video: 2026-12-15, Eli)
     debugEl.textContent = phase === 'play' || phase === 'done'
       ? pieces.map(p => `piece ${p.id + 1}: dist ${(distToSlot(p) * R).toFixed(0)}px  angle ${(p.angle * 180 / Math.PI).toFixed(0)}°  opacity ${(ruleOpacity(p) * 100).toFixed(0)}%  ${p.clicked ? 'CLICKED IN' : ''}`).join('\n')
-        + `\nsound: ${AUDIO.status}  (buffer ${AUDIO.bufferSize})`
+        + `\nsound: ${AUDIO.status}  (buffer ${AUDIO.bufferSize} ×${AUDIO.outBlocks || 2})`
         + `\nlook: ${CONFIG.look} (T)   curved-edge line: ${CONFIG.circleOutlines ? 'on' : 'off'} (C)`
         + `\nblack threshold ${(blackThreshold() * R).toFixed(1)}px   click in ${(scaled(CONFIG.clickInPx) * R).toFixed(1)}px   click out ${(scaled(CONFIG.clickOutPx) * R).toFixed(1)}px`
       : '';
