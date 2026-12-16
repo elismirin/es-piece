@@ -243,7 +243,7 @@ const CONFIG = {
   restartClickGuardMs: 700,  // after a restart, clicks are ignored this long, so spam clicking doesn't run straight on into the cracks (2026-12-08, Eli)
   endRestartEarlierMs: 3000,  // ...and all of that this much sooner: the restart click works about 3 s earlier (2026-12-08, Eli). 0 = as before
   pulseEaseInMs: 1500,        // grows gently from still to the full pulse
-  introGap3dPx: 9,           // (ES back to 9, 2026-12-14, Eli: "make the cracks a little wider") // (was 9: Eli, 2026-12-14, "make the distance between the cracks a little smaller") the same cracks with the 3D blocks: wider, since the blocks' sides fill in part of the gap
+  introGap3dPx: 18,          // (2026-12-15, Eli: "mkae hte cracsk abit bigger liek th antfood ones with more chipping": 9 → 18. The width is in logo units and the disc is 4.1 wide to Antfood's 2, so 9 here looked half as wide; the chips and jags are sized from it) (ES back to 9, 2026-12-14, Eli: "make the cracks a little wider") // (was 9: Eli, 2026-12-14, "make the distance between the cracks a little smaller") the same cracks with the 3D blocks: wider, since the blocks' sides fill in part of the gap
   loopsStartAfterMs: 250,     // (not used now: the loops start when the first piece is picked up, 2026-12-04, Eli)
   showPrompt: false,          // the "Click the logo" words under the logo at the start (off: 2026-12-04, Eli)
   loadAudioStallMs: 20000,   // ...but it waits for the sound as long as it keeps arriving (see loadCheck)
@@ -271,7 +271,7 @@ const CONFIG = {
   crackKnockMs: 70,           // how long one knock takes, out and back...
   crackKnockGapMs: [250, 900], // ...each piece knocking again after a random wait in this range...
   crackKnockShare: 0.6,       // ...and how the shake is split: this much in the knocks, the rest in the trembling
-  introGapPx: 4,            // (back to 4 with it) // (was 4, 2026-12-14, Eli) width of the cracks between pieces on the whole logo before it explodes (scaled with logo size). 0 = hairline seams
+  introGapPx: 8,            // (doubled with the 3D one, 2026-12-15) (back to 4 with it) // (was 4, 2026-12-14, Eli) width of the cracks between pieces on the whole logo before it explodes (scaled with logo size). 0 = hairline seams
   darkenCurve: 3,            // how the pieces darken as they near the logo: 0 = even (straight line), bigger = stays light longer, then darkens faster and faster near the logo
   // Lifting a held piece (its shadow: see lightSlope etc. under Blocks)
   liftUpMs: 120,              // how fast the shadow appears on pickup
@@ -535,20 +535,27 @@ const ES_WOBBLE = (pts, seed) => {
   }
   return out;
 };
-// the cracks (jagged runs, no kink turning more than ~55°; ends snapped onto the edge they meet; Antfood's wobble along each run)
-const ES_CRACK_PTS = [
-  [[-1.365,-0.965],[-1.5,-1.05],[-1.54,-1.16],[-1.64,-1.24]],   // the E's top-left corner out to the rim
-  [[-1.0,1],[-1.1,1.25],[-1.08,1.45],[-1.25,1.62]],             // the E's bottom, near its left end
-  [[1.0,-1],[1.1,-1.25],[1.08,-1.45],[1.25,-1.62]],             // the S's top, near its right end
-  [[1.365,0.965],[1.5,1.05],[1.54,1.16],[1.64,1.24]],           // the S's bottom-right corner
-  [[-0.38,-1],[-0.3,-1.3],[-0.42,-1.55],[-0.28,-2.03]],         // the rim down onto the E's top, near its right end
-  [[0.38,1],[0.3,1.3],[0.42,1.55],[0.28,2.03]],                 // the rim up onto the S's bottom, near its left end
-  [[-0.2,0.06],[-0.05,0.08],[0.06,-0.04],[0.2,-0.07]]];         // across the gap, the E's middle arm to the S
-const ES_ORDER = [[-1.0,-1.5],[-1.8,0],[-0.8,1.5],[0.8,-1.5],[1.8,0],[1.1,1.5]]; // a point in each piece, in piece order (E top-left, left, bottom; S top, right, bottom-right)
+// the cracks: Eli's own drawing over the disc (2026-12-15, Eli: "can we do these crack", a screenshot with six white lines drawn on it), traced
+// at 287.5 px per logo unit; ends snapped onto the edge they meet (where a line was drawn on past an edge, cut at it); Antfood's wobble along each run.
+// Six cracks, three edges (rim, E, S) made five pieces; then (Eli: "you can do it like this", the same drawing with a short crack from the kink above
+// the S down onto its top) seven runs meeting at that kink: six pieces. The kink is a tiny ring (ES_JUNCTIONS) the three runs end on, so the pieces
+// are walked out as at an edge. (The old seven cracks: Design/ESPiece.index.before-eli-cracks.html)
+const ES_CRACK_PTS = [ // (Eli's third drawing, 2026-12-15: "hows this", at 237.5 px per logo unit)
+  [[-0.482,-2.011],[-0.137,-1.198],[-0.2,-0.886]],              // the rim at the top down onto the end of the E's top bar
+  [[1.109,-1.725],[0.171,-1.211],[-0.05977, -0.49881]],        // the rim at the top right, over the S's top-left corner, down into the gap between the letters...
+  [[-0.06411, -0.49249],[-0.427,-0.2]],                         // ...from there into the E's upper notch, onto the top of its middle arm...
+  [[-0.06024, -0.49107],[0.2,0.853]],                             // ...and from there down the gap onto the left end of the S's bottom bar
+  [[-2.031,0.285],[-1.4,-0.629]],                               // the rim at the left up onto the E's spine
+  [[-1.114,1.0],[-0.474,2.011]],                                // the E's bottom down to the rim
+  [[-0.229,1.0],[-0.221,1.514],[0.844,1.0]],                    // the E's bottom-right corner down and across onto the S's bottom
+  [[1.881,-0.817],[1.623,-0.305],[1.728,0.486],[1.4,0.84]]];    // the rim at the right down onto the S's lower-right side
+const ES_JUNCTIONS = [[-0.061,-0.495]]; // where cracks meet each other (in the gap between the letters), each a tiny ring the runs end on
+const ES_ORDER = [[-1.282,-1.442],[0.402,-1.611],[1.244,-1.316],[0.002,0.368],[0.402,1.674],[-1.703,1.0]]; // a point in each piece, clockwise: top-left, top (with the E's upper notch), top-right (the S's top, left side and lower notch, round to the right), middle (the gap below the junction and the E's lower notch), bottom, left
 const { E_PIECES, E_CUTS } = (() => {
   const area = P => P.reduce((t, a, i) => { const b = P[(i + 1) % P.length]; return t + a.x * b.y - b.x * a.y; }, 0) / 2;
   const loops = [DISC.slice(), ...LOGO_HOLES.map(P => (area(P) > 0 ? [...P].reverse() : P.slice()))]; // walked with the disc's material on the left: the rim one way, the letters the other
   if (area(loops[0]) < 0) loops[0].reverse();
+  ES_JUNCTIONS.forEach(([x, y]) => loops.push([...Array(16).keys()].map(i => ({ x: x + 0.004 * Math.cos(-i / 16 * 2 * Math.PI), y: y + 0.004 * Math.sin(-i / 16 * 2 * Math.PI) })))); // (walked like the letters)
   const snap = q => { let best = null; loops.forEach((P, l) => P.forEach((a, i) => { const b = P[(i + 1) % P.length], dx = b.x - a.x, dy = b.y - a.y, t = Math.max(0, Math.min(1, ((q.x - a.x) * dx + (q.y - a.y) * dy) / (dx * dx + dy * dy)));
     const x = a.x + t * dx, y = a.y + t * dy, d = Math.hypot(q.x - x, q.y - y); if (!best || d < best.d) best = { d, l, i, t, p: { x: +x.toFixed(5), y: +y.toFixed(5) } }; })); return best; };
   const ends = [], cuts = ES_CRACK_PTS.map((C, ci) => { const a = snap({ x: C[0][0], y: C[0][1] }), b = snap({ x: C[C.length - 1][0], y: C[C.length - 1][1] });
@@ -565,7 +572,7 @@ const { E_PIECES, E_CUTS } = (() => {
     const out = []; pts.forEach(q => { const l = out[out.length - 1]; if (!l || Math.hypot(l.x - q.x, l.y - q.y) > 1e-7) out.push({ x: q.x, y: q.y }); });
     if (Math.hypot(out[0].x - out[out.length - 1].x, out[0].y - out[out.length - 1].y) < 1e-7) out.pop(); faces.push(out); }
   const order = ES_ORDER.map(([x, y]) => faces.find(F => inPoly(F, x, y)));
-  if (faces.length !== 6 || order.some(F => !F)) console.error('ES disc: pieces did not come out as six', faces.length);
+  if (faces.length !== ES_ORDER.length || order.some(F => !F)) console.error('ES disc: pieces did not come out as', ES_ORDER.length, faces.length);
   return { E_PIECES: order.map(F => area(F) < 0 ? F.reverse() : F), E_CUTS: cuts };
 })();
 // the ground the physics keeps raised inside the pocket's box: the box's corners outside the disc (fans from each corner) and the letters (their strokes as
