@@ -496,7 +496,10 @@ const TRAP0 = [u(465, 257), u(862, 257), u(1050, 1030), u(277, 1030)]; // the An
 const ES_SHIFT = (P, dx) => P.map(([x, y]) => ({ x: +(x + dx).toFixed(5), y }));
 const E_X = -0.8, S_X = 0.8; // each letter's center
 const E_OUT = ES_SHIFT([[-0.6,-1],[0.6,-1],[0.6,-0.6],[-0.2,-0.6],[-0.2,-0.2],[0.6,-0.2],[0.6,0.2],[-0.2,0.2],[-0.2,0.6],[0.6,0.6],[0.6,1],[-0.6,1]], E_X);
-const S_OUT = ES_SHIFT([[-0.6,-1],[0.6,-1],[0.6,-0.6],[-0.2,-0.6],[-0.2,-0.2],[0.6,-0.2],[0.6,1],[-0.6,1],[-0.6,0.6],[0.2,0.6],[0.2,0.2],[-0.6,0.2]], S_X);
+// (2026-12-16, Eli on the S's middle: "this part int he middle feels a little unnatural" → mockup C, a slight diagonal; "do C but even more slight": the middle bar
+// tilts down to the right by sMidSlant at each end, so the S flows through it instead of going flat and turning)
+const S_SLANT = CONFIG.sMidSlant ?? 0.06;
+const S_OUT = ES_SHIFT([[-0.6,-1],[0.6,-1],[0.6,-0.6],[-0.2,-0.6],[-0.2,-0.2 - S_SLANT],[0.6,-0.2 + S_SLANT],[0.6,1],[-0.6,1],[-0.6,0.6],[0.2,0.6],[0.2,0.2 + S_SLANT],[-0.6,0.2 - S_SLANT]], S_X);
 // DISC VERSION (2026-12-15; Eli: "maybe the ES is lame. Maybe it could be a circle, and the negative space makes the ES" → mockup A, "Build A"): a solid disc
 // with the two letters cut out of it. The disc is the pocket in the ground; the letters are ground left standing inside it (islands, like Antfood's circle).
 // Letters as before (1.2 wide, 2 tall, strokes 0.4, rounded corners), disc radius discRadius (the ring is ~0.35 thick at the letters' outer corners).
@@ -513,12 +516,12 @@ const LOGO_HOLES = [E_OUT, S_OUT], ES_CONVEX = []; // (ES_CONVEX: the letters' o
   // its top-left, the two ends of the middle bar and its bottom-right get sBendRadius (the stroke width: a quarter round); its two ends stay square like the E
   // (2026-12-16, Eli: "can you amke it more rounded": 0.4 → 0.6, mockup B; past the stroke width the inside of each bend rounds too, so the stroke stays even)
   const sb = CONFIG.sBendRadius ?? 0.6, sbi = Math.max(ri, sb - 0.4), at = ([x, y]) => key({ x: +(x + S_X).toFixed(5), y });
-  [[-0.6, -1], [-0.6, 0.2], [0.6, -0.2], [0.6, 1]].forEach(v => kind.set(at(v), sb)); [[-0.2, -0.6], [-0.2, -0.2], [0.2, 0.2], [0.2, 0.6]].forEach(v => kind.set(at(v), sbi));
+  [[-0.6, -1], [-0.6, 0.2 - S_SLANT], [0.6, -0.2 + S_SLANT], [0.6, 1]].forEach(v => kind.set(at(v), sb)); [[-0.2, -0.6], [-0.2, -0.2 - S_SLANT], [0.2, 0.2 + S_SLANT], [0.2, 0.6]].forEach(v => kind.set(at(v), sbi));
   const fillet = P => P.flatMap((v, i) => {
     const r = kind.get(key(v)); if (!r) return [v];
     const a = P[(i - 1 + P.length) % P.length], b = P[(i + 1) % P.length], la = Math.hypot(a.x - v.x, a.y - v.y), lb = Math.hypot(b.x - v.x, b.y - v.y);
     const u1 = { x: (a.x - v.x) / la, y: (a.y - v.y) / la }, u2 = { x: (b.x - v.x) / lb, y: (b.y - v.y) / lb }, th = Math.acos(Math.max(-1, Math.min(1, u1.x * u2.x + u1.y * u2.y)));
-    const t = Math.min(r / Math.tan(th / 2), la - (kind.get(key(a)) || 0) * 0.9, lb - (kind.get(key(b)) || 0) * 0.9, la * 0.9, lb * 0.9), rr = t * Math.tan(th / 2), bx = u1.x + u2.x, by = u1.y + u2.y, bl = Math.hypot(bx, by), dc = rr / Math.sin(th / 2);
+    const t = Math.min(r / Math.tan(th / 2), la * r / (r + (kind.get(key(a)) || 0)), lb * r / (r + (kind.get(key(b)) || 0)), la * 0.9, lb * 0.9) /* (two rounds on one edge share it by size) */, rr = t * Math.tan(th / 2), bx = u1.x + u2.x, by = u1.y + u2.y, bl = Math.hypot(bx, by), dc = rr / Math.sin(th / 2);
     const c = { x: v.x + bx / bl * dc, y: v.y + by / bl * dc }, p1 = { x: v.x + u1.x * t, y: v.y + u1.y * t }, p2 = { x: v.x + u2.x * t, y: v.y + u2.y * t };
     const a1 = Math.atan2(p1.y - c.y, p1.x - c.x); let a2 = Math.atan2(p2.y - c.y, p2.x - c.x), d = a2 - a1; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
     const n = Math.max(seg, Math.ceil(rr * 60)); // (more steps on a big round, so it's a smooth curve, not short straight bits: 2026-12-16, Eli: "can you mkae hte S a little more smooth")
