@@ -55,7 +55,8 @@
 
 // ---- Tunable values (all sizes are relative to the logo, so any screen behaves the same) ----
 const CONFIG = {
-  letterCornerRadius: 0.12, letterInnerCornerRadius: 0.05, // (ES, 2026-12-14, Eli: "round the edges on both of the letters") the letters' outer and inside corner radii, logo units (strokes are 0.4)
+  letterCornerRadius: 0, letterInnerCornerRadius: 0, // (2026-12-17, Eli: "keep the curve on the S and stuff, but let's make all the corners sharp, not rounded": 0.12 / 0.05 → 0; the S's bends keep sBendRadius)
+  // (ES, 2026-12-14, Eli: "round the edges on both of the letters") the letters' outer and inside corner radii, logo units (strokes are 0.4)
   logoMaxWidthOfScreen: 0.34, // (0.4 → 0.34 = 85%, 2026-12-15, Eli: "reduce the size of it to 85%") // (ES: the pair of letters is never wider than this share of the screen width, so there is room to scatter the pieces. 2026-12-14; was 0.5: at 0.5 most throws found nowhere to land and fell back)
   discRadius: 2.05, discSizeOfLetters: 1.0, planLogoClearOfBound: 0.5, planStopAtLastResort: false, // (disc version, 2026-12-15) the disc's radius in letter units (letters 2 tall), and how tall it is on screen, in the old letters' heights
   logoRadiusOfScreen: 0.2125, // (0.25 → 0.2125 = 85%, 2026-12-15, Eli) // (E: bigger, 2026-12-10, Eli: "not to the edges, but a little bigger"; was 0.19) logo radius as a fraction of the smaller screen side (was 0.16; a bit bigger, 2026-12-05, Eli)
@@ -591,7 +592,7 @@ const LOGO_NOTCHES = (() => {
   [[1, 1], [-1, 1], [-1, -1], [1, -1]].forEach(([sx, sy], qd) => { const corner = { x: sx * R0, y: sy * R0 };
     for (let i = qd * DISC_N / 4; i < (qd + 1) * DISC_N / 4; i++) out.push([corner, DISC[i % DISC_N], DISC[(i + 1) % DISC_N]]); });
   const box = (x0, y0, x1, y1) => [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }].flatMap(v => {
-    if (!ES_CONVEX.includes(v.x.toFixed(4) + ',' + v.y.toFixed(4))) return [v];
+    if (!(ro > 0) || !ES_CONVEX.includes(v.x.toFixed(4) + ',' + v.y.toFixed(4))) return [v]; // (sharp corners: as they are)
     const cx = v.x + (v.x === x0 ? ro : -ro), cy = v.y + (v.y === y0 ? ro : -ro), a0 = Math.atan2(v.y - cy, v.x - cx);
     return [-1, -0.5, 0, 0.5, 1].map(k => { const a = a0 + k * Math.PI / 4; return { x: cx + ro * Math.cos(a), y: cy + ro * Math.sin(a) }; }); // (the corner's quarter circle)
   });
@@ -1554,8 +1555,32 @@ function distToSlot(p) { return Math.hypot(p.pos.x - p.slot.x, p.pos.y - p.slot.
 function toScreen(pt) { return { x: C.x + pt.x * R, y: C.y + pt.y * R }; }
 function toLogo(x, y) { return { x: (x - C.x) / R, y: (y - C.y) / R }; }
 
+// Quality that steps down by itself on slower computers (2026-12-17, Eli: "people with worse computers than me are saying the whole thing is laggy" ... "if you
+// can make it like 100 times faster without changing behavior"). Every frame redraws three full-screen layers (the ground, the 3D blocks with soft shadows,
+// the glow) at the screen's full sharpness: on a retina screen that's 4x the pixels of a normal one, which a weaker graphics chip can't keep up with. So the
+// page watches its own frame rate: if it's running slow for a couple of seconds it draws a little less sharp (and on the last step, with a smaller shadow
+// picture), one step at a time, until it's smooth. A computer that keeps up never changes. ?q=0..3 forces a step (for checking how each looks).
+const QUALITY_STEPS = [{ dpr: Infinity, shadow: 2048 }, { dpr: 1.5, shadow: 2048 }, { dpr: 1.25, shadow: 2048 }, { dpr: 1, shadow: 1024 }];
+let qLevel = 0, qForced = false;
+{ const q = new URLSearchParams(location.search).get('q'); if (q !== null && QUALITY_STEPS[+q]) { qLevel = +q; qForced = true; } }
+const qWatch = { gaps: [], slow: 0, lastStep: 0 };
+function qualityWatch(gap, now) { // (each frame: the time since the last one)
+  if (qForced || qLevel >= QUALITY_STEPS.length - 1 || document.hidden || !(gap > 0) || gap > 250) return; // (a long gap: the tab was away, or a one-off pause)
+  qWatch.gaps.push(gap); if (qWatch.gaps.length < 45) return;
+  const sorted = qWatch.gaps.sort((a, b) => a - b), median = sorted[sorted.length >> 1]; qWatch.gaps = [];
+  qWatch.slow = median > 22 ? qWatch.slow + 1 : 0; // (slower than ~45 frames a second)
+  if (qWatch.slow >= 2 && now - qWatch.lastStep > 2500) { qWatch.slow = 0; qWatch.lastStep = now; stepQuality(qLevel + 1); }
+}
+function stepQuality(level) {
+  const sharp = l => Math.min(window.devicePixelRatio || 1, QUALITY_STEPS[l].dpr), before = sharp(qLevel), shadowBefore = QUALITY_STEPS[qLevel].shadow;
+  qLevel = level;
+  while (qLevel < QUALITY_STEPS.length - 1 && sharp(qLevel) === before && QUALITY_STEPS[qLevel].shadow === shadowBefore) qLevel++; // (a step that changes nothing on this screen: straight on to the next)
+  window.shadowMapSize = QUALITY_STEPS[qLevel].shadow;
+  if (sharp(qLevel) !== before) resize();
+}
+window.shadowMapSize = QUALITY_STEPS[qLevel].shadow;
 function resize() {
-  dpr = window.devicePixelRatio || 1;
+  dpr = Math.min(window.devicePixelRatio || 1, QUALITY_STEPS[qLevel].dpr);
   W = window.innerWidth; H = window.innerHeight;
   canvas.width = W * dpr; canvas.height = H * dpr; topCanvas.width = W * dpr; topCanvas.height = H * dpr;
   // shown at exactly the size they're drawn at, like the 3D layer. (They were 100vw x 100vh in the CSS: on an iPhone, 100vh is the height
@@ -2365,6 +2390,7 @@ function draw(now) {
   // (the loops used to start here, just after the first click; now they start when the first piece is picked up: 2026-12-04, Eli)
   const look = LOOKS[CONFIG.look];
   const dt = Math.min(now - (lastNow || now), 100);
+  if (lastNow) qualityWatch(now - lastNow, now);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.globalAlpha = 1;
   ctx.fillStyle = look.bg; ctx.fillRect(0, 0, W, H);
   gridDraw(dt, look);
@@ -2597,6 +2623,7 @@ function draw(now) {
     debugEl.textContent = phase === 'play' || phase === 'done'
       ? pieces.map(p => `piece ${p.id + 1}: dist ${(distToSlot(p) * R).toFixed(0)}px  angle ${(p.angle * 180 / Math.PI).toFixed(0)}°  opacity ${(ruleOpacity(p) * 100).toFixed(0)}%  ${p.clicked ? 'CLICKED IN' : ''}`).join('\n')
         + `\nsound: ${AUDIO.status}  (buffer ${AUDIO.bufferSize} ×${AUDIO.outBlocks || 2})`
+        + `\nquality step ${qLevel} (sharpness ${dpr}, shadow ${window.shadowMapSize})`
         + `\nlook: ${CONFIG.look} (T)   curved-edge line: ${CONFIG.circleOutlines ? 'on' : 'off'} (C)`
         + `\nblack threshold ${(blackThreshold() * R).toFixed(1)}px   click in ${(scaled(CONFIG.clickInPx) * R).toFixed(1)}px   click out ${(scaled(CONFIG.clickOutPx) * R).toFixed(1)}px`
       : '';
@@ -2669,7 +2696,7 @@ canvas.addEventListener('pointerdown', e => {
 
 canvas.addEventListener('pointerleave', () => { mouse = null; });
 canvas.addEventListener('pointermove', e => {
-  mouse = pointer(e);
+  mouse = pointer(e); moveHand();
   if (vc && locked()) { // move the drawn cursor: normal speed, slowed while holding a piece
     const sens = drag ? CONFIG.dragSensitivity : 1;
     // Browsers can bundle several mouse moves into one event (Chrome does inside itch.io's frame,
@@ -2713,11 +2740,17 @@ function locked() { return document.pointerLockElement === canvas; }
 let HAND_IMG = null;
 function handShown() { return !!HAND_IMG && !touchInput && !!mouse && !locked() && (phase === 'intro' || phase === 'cracking') && overDisc(...Object.values(toLogo(mouse.x, mouse.y))); }
 function handCursor() { return HAND_IMG ? 'none' : BIG_HAND; }
-function drawHand() { // (each frame, last thing drawn)
+// (2026-12-17, Eli: "The cursor is lagging in the beginning when it's like the big click button": it was drawn into the canvas, so it only moved as fast as the
+// whole scene could redraw. Now it's its own little picture on top of the page, moved straight from the mouse's own events)
+let handEl = null, handOn = false;
+function moveHand() { if (handOn && mouse) handEl.style.transform = `translate3d(${mouse.x - 16}px, ${mouse.y - 2}px, 0)`; } // (its tip, 16 2 in the picture, on the pointer)
+function drawHand() { // (each frame)
   const on = handShown();
   if (on) setCursor('none'); else if (cursorNow === 'none') setCursor('default'); // (the phase can change under a still pointer: the explosion click)
-  if (!on) return;
-  ctx.save(); ctx.drawImage(HAND_IMG, mouse.x - 16, mouse.y - 2, 40, 40); ctx.restore(); // (its tip, 16 2 in the picture, on the pointer)
+  if (on && !handEl) { handEl = Object.assign(document.createElement('img'), { src: HAND_IMG.src, alt: '' });
+    Object.assign(handEl.style, { position: 'fixed', left: '0', top: '0', width: '40px', height: '40px', pointerEvents: 'none', zIndex: '1000', willChange: 'transform' }); document.body.appendChild(handEl); }
+  if (on !== handOn && handEl) { handOn = on; handEl.style.display = on ? 'block' : 'none'; }
+  moveHand();
 }
 let BIG_HAND = `url("data:image/svg+xml,<svg width='40' height='40' xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'><g stroke='%23000' stroke-width='2' stroke-linejoin='round' fill='%23000'><rect x='12' y='3' width='5.5' height='18' rx='2.75'/><rect x='17' y='12.5' width='5' height='9.5' rx='2.5'/><rect x='21.5' y='13.5' width='4.8' height='9' rx='2.4'/><rect x='25.8' y='15' width='4.5' height='8' rx='2.25'/><path d='M12 19 L30.3 19 L30.3 25 Q30.3 31 25 32 L17 32 Q14 32 12.5 29.5 L7 22 Q6 20 8 19.5 Q10 19 12 21.5 Z'/></g><g fill='%23fff'><rect x='12' y='3' width='5.5' height='18' rx='2.75'/><rect x='17' y='12.5' width='5' height='9.5' rx='2.5'/><rect x='21.5' y='13.5' width='4.8' height='9' rx='2.4'/><rect x='25.8' y='15' width='4.5' height='8' rx='2.25'/><path d='M12 19 L30.3 19 L30.3 25 Q30.3 31 25 32 L17 32 Q14 32 12.5 29.5 L7 22 Q6 20 8 19.5 Q10 19 12 21.5 Z'/></g><g stroke='%23000' stroke-width='0.9' stroke-linecap='round'><line x1='17.3' y1='17' x2='17.3' y2='21'/><line x1='21.8' y1='17.5' x2='21.8' y2='21.5'/><line x1='26' y1='18.5' x2='26' y2='22'/></g></svg>") 16 2, pointer`;
 // (2026-12-15, Eli: "its still glitching on the localhost - while the hand is moving it glitches": the browser redraws an SVG cursor as it goes, over a
