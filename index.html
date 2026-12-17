@@ -521,7 +521,8 @@ const LOGO_HOLES = [E_OUT, S_OUT], ES_CONVEX = []; // (ES_CONVEX: the letters' o
     const t = Math.min(r / Math.tan(th / 2), la - (kind.get(key(a)) || 0) * 0.9, lb - (kind.get(key(b)) || 0) * 0.9, la * 0.9, lb * 0.9), rr = t * Math.tan(th / 2), bx = u1.x + u2.x, by = u1.y + u2.y, bl = Math.hypot(bx, by), dc = rr / Math.sin(th / 2);
     const c = { x: v.x + bx / bl * dc, y: v.y + by / bl * dc }, p1 = { x: v.x + u1.x * t, y: v.y + u1.y * t }, p2 = { x: v.x + u2.x * t, y: v.y + u2.y * t };
     const a1 = Math.atan2(p1.y - c.y, p1.x - c.x); let a2 = Math.atan2(p2.y - c.y, p2.x - c.x), d = a2 - a1; while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI;
-    return [...Array(seg + 1).keys()].map(k => ({ x: +(c.x + rr * Math.cos(a1 + d * k / seg)).toFixed(5), y: +(c.y + rr * Math.sin(a1 + d * k / seg)).toFixed(5) }));
+    const n = Math.max(seg, Math.ceil(rr * 60)); // (more steps on a big round, so it's a smooth curve, not short straight bits: 2026-12-16, Eli: "can you mkae hte S a little more smooth")
+    return [...Array(n + 1).keys()].map(k => ({ x: +(c.x + rr * Math.cos(a1 + d * k / n)).toFixed(5), y: +(c.y + rr * Math.sin(a1 + d * k / n)).toFixed(5) }));
   });
   LOGO_HOLES.forEach(P => P.splice(0, P.length, ...fillet(P)));
 })();
